@@ -26,11 +26,7 @@ most aggregation configurations (22/30). The paper has the full writeup.
 
 ## Running it
 
-```
-pip install -r requirements.txt
-python exterior_memory_full_sweep.py
-python make_figures.py
-```
+To run its required to have torch>=2.1 and matplotlib>=3.7
 
 The sweep is 360 short training runs (15k steps each, small models). It
 splits across however many CUDA devices are visible; on a single GPU it
