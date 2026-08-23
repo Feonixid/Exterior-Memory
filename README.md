@@ -16,13 +16,12 @@ most aggregation configurations (22/30). The paper has the full writeup.
 
 ## Files
 
-- exterior_memory_full_sweep.py — trains all four models (MeanMLP,
+- experiment.py — trains all four models (MeanMLP,
   Attention, Symmetric Memory, Exterior Memory) on both tasks across two
-  capacity settings, five seeds, and a size sweep. Writes results.csv.
+  capacity settings, five seeds, and a size sweep. Writes results_full.csv.
 - results_full.csv — raw output from the sweep, one row per run. This is
   what every table and figure in the paper is computed from.
-- make_figures.py — regenerates the three paper figures from the CSV.
-  paper.pdf — the paper.
+
 
 ## Running it
 
