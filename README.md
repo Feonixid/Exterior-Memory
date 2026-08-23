@@ -40,7 +40,8 @@ just runs sequentially. On two T4s it took a few hours.
 
 results_full.csv already has everything. make_figures.py reads it
 directly, so you can check the figures/tables against the paper without
-running the sweep again.
+running the sweep again.For other experiments just change experiment.py config
+rerun the script using the same hardware which I personally recommend kaggle which I used.
 
 ## Citation
 
