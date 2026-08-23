@@ -16,13 +16,13 @@ most aggregation configurations (22/30). The paper has the full writeup.
 
 ## Files
 
-- `exterior_memory_full_sweep.py` — trains all four models (MeanMLP,
+- exterior_memory_full_sweep.py — trains all four models (MeanMLP,
   Attention, Symmetric Memory, Exterior Memory) on both tasks across two
-  capacity settings, five seeds, and a size sweep. Writes `results.csv`.
-- `results_full.csv` — raw output from the sweep, one row per run. This is
+  capacity settings, five seeds, and a size sweep. Writes results.csv.
+- results_full.csv — raw output from the sweep, one row per run. This is
   what every table and figure in the paper is computed from.
-- `make_figures.py` — regenerates the three paper figures from the CSV.
-- `paper.pdf` — the paper.
+- make_figures.py — regenerates the three paper figures from the CSV.
+  paper.pdf — the paper.
 
 ## Running it
 
@@ -34,7 +34,7 @@ just runs sequentially. On two T4s it took a few hours.
 
 ## Reproducing without retraining
 
-`results_full.csv` already has everything. `make_figures.py` reads it
+results_full.csv already has everything. make_figures.py reads it
 directly, so you can check the figures/tables against the paper without
 running the sweep again.
 
