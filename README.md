@@ -7,8 +7,8 @@ Tensor Cache (arXiv:2605.22884) found that writing a skew-symmetric
 (wedge-product) memory instead of a plain outer-product one hurts
 associative recall, and traced this to a crosstalk term in the read. That
 ablation was run in a causal, streaming setting. This repo tests whether
-the same failure shows up in a non-causal, global-aggregation setting, or
-whether it's specific to recall.
+the same failure shows up in a non-causal global-aggregation setting or
+whether its specific to recall.
 
 Short version of the result: skew-symmetric memory loses to the symmetric
 baseline on every recall configuration tested (60/60), but wins or ties on
@@ -17,7 +17,7 @@ most aggregation configurations (22/30). The paper has the full writeup.
 ## Files
 
 - `exterior_memory_full_sweep.py` — trains all four models (MeanMLP,
-  Attention, Symmetric Memory, Exterior Memory) on both tasks, across two
+  Attention, Symmetric Memory, Exterior Memory) on both tasks across two
   capacity settings, five seeds, and a size sweep. Writes `results.csv`.
 - `results_full.csv` — raw output from the sweep, one row per run. This is
   what every table and figure in the paper is computed from.
