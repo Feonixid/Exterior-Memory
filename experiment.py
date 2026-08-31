@@ -1,8 +1,17 @@
-import os
+"""Sweep script for the exterior-memory experiments (see Exterior-Memory.tex).
+
+Trains MeanMLP, Attention, SymmetricMemory, and ExteriorMemory on two
+tasks: recall (single-hop key/value lookup) and accum (skew-symmetric
+signal aggregated over the whole sequence, no single position holds the
+answer). Writes results to results_full.csv, read by make_figures.py.
+
+--quick runs a small smoke test instead of the full sweep.
+"""
+
+import argparse
 import csv
 import math
 import random
-import itertools
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -46,6 +55,8 @@ def set_seed_global(seed):
 # recall task is single-hop key+value bound at the same position
 
 def make_recall_batch(batch_size, num_pairs, vocab_size, device, gen):
+    # num_pairs random (key, value) pairs plus one query key drawn from
+    # among them; label is the value bound to that key
     rand_scores = torch.rand(batch_size, vocab_size, generator=gen)
     keys = rand_scores.argsort(dim=1)[:, :num_pairs]
     vals = torch.randint(0, vocab_size, (batch_size, num_pairs), generator=gen)
@@ -79,7 +90,9 @@ ACCUM_FEAT_RANGE = 5   # each feature slot is an integer in [-2, 2] so 5 total
 
 
 def make_accum_batch(batch_size, seq_len, device, gen):
-    
+    # label = sign(sum_t feat0_t*feat3_t - feat1_t*feat2_t), a skew-symmetric
+    # bilinear form over the whole sequence -- no single position has the
+    # answer, so this is aggregation, not recall
     raw = torch.randint(0, ACCUM_FEAT_RANGE, (batch_size, seq_len, ACCUM_FEATS), generator=gen)
     feats = raw.float() - (ACCUM_FEAT_RANGE - 1) / 2.0   
     signal = (feats[:, :, 0] * feats[:, :, 3] - feats[:, :, 1] * feats[:, :, 2]).sum(dim=1)
@@ -289,14 +302,44 @@ def _worker(args):
     return run_single(task, model_name, seed, size, capacity, device_str)
 
 
+def parse_args():
+    p = argparse.ArgumentParser(description="Exterior memory ablation sweep")
+    p.add_argument("--steps", type=int, default=BASE_CONFIG["steps"],
+                    help=f"Training steps per run (default: {BASE_CONFIG['steps']})")
+    p.add_argument("--seeds", type=str, default=",".join(str(s) for s in SEEDS),
+                    help=f"Comma-separated seed list (default: {SEEDS})")
+    p.add_argument("--out", type=str, default="results_full.csv",
+                    help="Output CSV path (default: results_full.csv)")
+    p.add_argument("--quick", action="store_true",
+                    help="Fast smoke test: 1 seed, ~200 steps, reduced size sweep. "
+                         "Overrides --steps/--seeds.")
+    return p.parse_args()
+
+
 if __name__ == "__main__":
+    args = parse_args()
+
+    if args.quick:
+        BASE_CONFIG["steps"] = 200
+        BASE_CONFIG["warmup_steps"] = 20
+        seeds = [0]
+        recall_sweep = RECALL_G_SWEEP[:2]
+        accum_sweep = ACCUM_LEN_SWEEP[:2]
+        print("Running in --quick mode: 1 seed, 200 steps, reduced size sweep "
+              "(results are NOT meaningful, just a smoke test).")
+    else:
+        BASE_CONFIG["steps"] = args.steps
+        seeds = [int(s) for s in args.seeds.split(",")]
+        recall_sweep = RECALL_G_SWEEP
+        accum_sweep = ACCUM_LEN_SWEEP
+
     jobs = []
     for capacity in CAPACITY_CONFIGS:
         for model_name in MODEL_NAMES:
-            for seed in SEEDS:
-                for g in RECALL_G_SWEEP:
+            for seed in seeds:
+                for g in recall_sweep:
                     jobs.append(("recall", model_name, seed, g, capacity))
-                for L in ACCUM_LEN_SWEEP:
+                for L in accum_sweep:
                     jobs.append(("accum", model_name, seed, L, capacity))
 
     print(f"Total runs: {len(jobs)}")
@@ -307,7 +350,7 @@ if __name__ == "__main__":
     results = list(ex.map(_worker, jobs_with_gpu))
     ex.shutdown(wait=True)
 
-    out_path = "results_full.csv"
+    out_path = args.out
     with open(out_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["task", "model", "memory_dim", "heads",
                                                  "seed", "size", "device", "params", "acc", "nll"])
@@ -318,7 +361,7 @@ if __name__ == "__main__":
 
     print("\n" + "=" * 90)
     print(f"{'task':7s} {'model':16s} {'mem':4s} {'size':5s} {'acc_mean':9s} {'acc_std':8s} {'nll_mean':9s} {'nll_std':8s}")
-    all_sizes = {"recall": RECALL_G_SWEEP, "accum": ACCUM_LEN_SWEEP}
+    all_sizes = {"recall": recall_sweep, "accum": accum_sweep}
     for capacity in CAPACITY_CONFIGS:
         for task in ["recall", "accum"]:
             for model_name in MODEL_NAMES:

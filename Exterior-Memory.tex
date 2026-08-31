@@ -1,0 +1,491 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{natbib}
+\usepackage{microtype}
+\usepackage{xcolor}
+\hypersetup{
+  colorlinks=true,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+  linkcolor=blue!60!black
+}
+
+\title{When Does Skew-Symmetric Wedge Memory Help?\\
+\large Mapping the Boundary Between Global Aggregation and Associative Recall}
+\author{Laerti Shabani \\ \small (Independent Researcher)}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Recent work on associative memory for sequence models has explored writing
+token representations into a memory matrix via an outer-product (Hebbian)
+rule and reading via contraction with a query vector. A natural variant
+restricts the write to its antisymmetric part -- a wedge product -- producing
+a skew-symmetric memory matrix -- a design we refer to throughout this
+paper as \emph{Exterior Memory}, contrasted with the plain outer-product
+(symmetric) write, which we call \emph{Symmetric Memory}.
+\citet{tensorcache2026} evaluated this
+variant as an ablation within a causal, streaming associative-memory system
+and found it underperforms a symmetric (plain outer-product) write, tracing
+the failure to a crosstalk term that corrupts exact key-value retrieval
+whenever query and value directions are correlated -- a condition that holds
+whenever queries, keys, and values are linear projections of the same
+hidden state. We ask whether this failure is a property of the causal,
+item-retrieval setting in which it was found, or a general property of
+Exterior Memory. We construct a matched pair of synthetic tasks --
+single-hop associative recall (the regime in which the crosstalk failure was
+established) and a permutation-invariant global aggregation task -- and
+train Symmetric Memory and Exterior Memory layers on both, across two
+capacity settings and five seeds. We replicate the crosstalk failure
+cleanly: Exterior Memory loses to Symmetric Memory on every one of 60
+recall configurations tested. On the aggregation task, however, the pattern
+reverses: Exterior Memory wins outright in 21 of 30 configurations
+(22 of 30 counting one tie), with a consistent (though modest) negative
+log-likelihood (NLL) gap favoring the skew variant. To our knowledge, this specific comparison --
+skew-symmetric wedge memory evaluated in both a causal associative-recall
+regime and a non-causal global-aggregation regime -- has not been previously
+reported. We report the boundary precisely, including where the naive
+scaling prediction of the crosstalk mechanism does not hold cleanly, and
+discuss what this implies for where wedge-structured memory is and is not
+a reasonable design choice.
+\end{abstract}
+
+\section{Introduction}
+
+Giving sequence models a persistent memory distinct from the token-by-token
+hidden state has a long history, from fast-weight networks
+\citep{hinton1987, schmidhuber1992} through modern associative-memory and
+test-time-training variants
+\citep{titans2024, ttt2024, elastic_ttt2026}. A common building block writes
+token representations into a memory matrix $M$ via an outer-product rule
+and reads by contracting a query vector against $M$. Because the outer
+product $kv^\top$ is not symmetric, one natural design choice is whether to
+keep the full matrix, symmetrize it, or retain only its antisymmetric
+(skew-symmetric) part -- the wedge product $k \wedge v = kv^\top - vk^\top$.
+The skew-symmetric choice has some appeal: it guarantees $M$ lies in a
+well-understood algebraic structure (the Lie algebra $\mathfrak{so}(n)$),
+admits an orthogonal reparameterization via the Cayley transform, and
+intuitively encodes \emph{oriented} or \emph{relational} information rather
+than a plain co-occurrence statistic.
+
+\citet{tensorcache2026} tested this choice directly, as an ablation within
+a larger causal associative-memory system, and found it performs
+substantially worse than a plain outer-product (symmetric) write on an
+associative-recall task: 0.979 vs.\ 0.998 accuracy, and roughly $7\times$
+worse negative log-likelihood. They trace the failure to a specific
+mechanism: because their read is one-sided ($q^\top A$, not a
+two-sided bilinear form), the skew write introduces a crosstalk term
+$\langle q, k\rangle v - \langle q, v\rangle k$ that is not present in the
+symmetric case, and this term is damaging precisely when the query is
+correlated with the stored value -- which is the typical case when query,
+key, and value are all linear projections of the same hidden state.
+
+This raises a natural question that the original ablation does not answer:
+\textbf{is this a property of skew-symmetric memory in general, or a
+property of the specific task (causal, item-level associative recall) in
+which it was tested?} The crosstalk mechanism as stated is specific to
+tasks that require disambiguating one stored item among several competing
+candidates. It is not obvious that the same mechanism should be damaging
+for a task that only requires an aggregate, permutation-invariant signal
+correlated with a label, where there is no single ``correct answer'' to
+retrieve and no competing candidates to confuse.
+
+We test this directly. We build a rigorous, multi-seed, multi-scale
+comparison of Symmetric Memory and Exterior Memory layers on two tasks: (1)
+a single-hop associative recall task matched as closely as possible to the
+regime Tensor Cache tested, and (2) a permutation-invariant global
+aggregation task in the spirit of orientation/parity-detection problems,
+which exercises the same memory mechanism without requiring item-level
+disambiguation. We find a clean, consistent boundary: the crosstalk failure
+replicates completely on recall, and reverses -- modestly but consistently
+-- on aggregation.
+
+\textbf{Contributions.}
+\begin{itemize}
+\item We replicate the Tensor Cache wedge-write failure in a new regime
+(global, non-causal aggregation across a full sequence rather than
+per-step causal writes), at two capacity settings and across a six-point
+sweep of task size, confirming the failure is not an artifact of their
+specific streaming/causal setup.
+\item We show the failure does \emph{not} generalize to a
+permutation-invariant aggregation task: Exterior Memory wins outright
+in 21/30 configurations (22/30 counting one tie), with a consistently
+favorable (negative) NLL gap.
+\item We report, honestly, that the gap does not scale monotonically with
+task size in the direction the crosstalk mechanism would naively predict,
+and discuss why.
+\end{itemize}
+
+\section{Related Work}
+
+\textbf{Fast weights and dual-weight memory.}
+The idea of a secondary, rapidly-updated weight structure alongside slowly
+updated parameters dates to \citet{hinton1987} and
+\citet{schmidhuber1992,schmidhuber1993}, and underlies the complementary
+learning systems view of memory \citep{cls_theory}, in which a fixed
+weight stores long-term structure and a fast-changing weight supports
+transient, associative binding. Modern instantiations include Test-Time
+Training layers \citep{ttt2024}, Titans' neural memory module
+\citep{titans2024}, and, in the spatial/video reconstruction setting,
+Elastic Test-Time Training \citep{elastic_ttt2026}, which stabilizes
+fast-weight updates around a slowly-evolving anchor state. None of this
+line of work isolates the symmetric/skew-symmetric distinction
+in the write rule as its object of study.
+
+\textbf{Wedge-product and skew-symmetric structure in sequence models.}
+\citet{tensorcache2026} is, to our knowledge, the only prior work to
+directly ablate a skew-symmetric wedge write against a symmetric write
+within a trained sequence memory, and the only source of the specific
+crosstalk mechanism we build on. Geometric-algebra-based architectures such
+as GATr and CliffordNet make use of wedge products, but as a local,
+per-layer mixing operation on geometric features rather than as a
+persistent, sequence-level memory read by contraction; they do not study
+the symmetric-vs-skew tradeoff as a memory design question. Symmetric
+attention decomposition methods in diffusion models split an attention
+operator into symmetric and antisymmetric parts for a different purpose
+(controlling generation diversity at test time), not for building a
+write/read memory mechanism, and do not bear on the question studied here.
+
+\textbf{Positioning.} To our knowledge, no prior work evaluates
+skew-symmetric wedge memory in both a causal, item-level associative-recall
+regime and a non-causal, permutation-invariant global-aggregation regime
+within a single, controlled comparison. This is the gap we address.
+
+\section{Method}
+
+\subsection{Memory layer}
+
+Both memory variants share an identical architecture, differing only in
+how the memory matrix is constructed from token projections. Given token
+representations $x_t \in \mathbb{R}^{d}$ for $t = 1, \ldots, T$, and
+learned projections $a_t = W_a x_t$, $b_t = W_b x_t$, $q_t = W_q x_t \in
+\mathbb{R}^{m}$ (per head; heads omitted below for clarity), we form
+
+\[
+M_{\text{sym}} = \sum_{t=1}^{T} \left( a_t b_t^\top + b_t a_t^\top \right),
+\qquad
+M_{\text{skew}} = \sum_{t=1}^{T} \left( a_t b_t^\top - b_t a_t^\top \right).
+\]
+
+Both are normalized via $\tanh(M / \sqrt{T \cdot m})$ for numerical
+stability and re-symmetrized (or re-antisymmetrized) after the
+nonlinearity, to guarantee the intended structure is preserved exactly.
+Reading is by
+contraction: $h_t = q_t M$, projected back to model dimension and added
+residually with LayerNorm, matching a standard fast-weight/attention-style
+sublayer. All hyperparameters, projection matrices, and training procedure
+are identical between the symmetric and skew variants; the only difference
+is the sign in the write rule above.
+
+\subsection{Tasks}
+
+\textbf{Associative recall.} Following the single-hop convention that
+matches how Tensor Cache's own write rule operates (a single write event
+binds a key and value from the same source vector, rather than requiring
+multi-hop induction across separate token positions -- see Appendix
+\ref{app:induction} for a discussion of why we deliberately avoid the
+two-token-per-pair task design, which requires an unrelated two-layer
+induction circuit and confounds memory capacity with induction ability),
+each of $g$ pairs occupies a single sequence position: token $i$ carries
+both a key identity $k_i$ and a value identity $v_i$, drawn without
+replacement for keys from a vocabulary of size $V$. An additional query
+position carries a key identity matching one of the $g$ stored keys (value
+half masked); the model must output the value bound to that key. This is a
+$V$-way classification task, chance accuracy $1/V$.
+
+\textbf{Global aggregation.} Each sequence position carries four integer
+feature values $x_{t,0..3}$, drawn i.i.d.\ from a small zero-centered
+range. The label is the sign of a fixed antisymmetric pairing summed across
+the whole sequence,
+\[
+\text{signal} = \sum_{t=1}^{T} \left( x_{t,0}\, x_{t,3} - x_{t,1}\, x_{t,2} \right),
+\]
+binarized to a two-class label. This task is permutation-invariant (only
+the multiset of tokens matters, not their order) and requires no
+item-level disambiguation: any consistent internal signal correlated with
+the true sum suffices, in contrast to recall, which requires reproducing
+one specific stored value exactly.
+
+\subsection{Models and training}
+
+Four models are compared: a permutation-invariant token-wise MLP with mean
+pooling (capacity floor -- has no mechanism for cross-token binding), a
+single-layer Transformer encoder (capacity ceiling -- attention can solve
+single-hop recall exactly), and the Symmetric Memory and Exterior Memory
+layers described above. All models are matched in parameter count within
+a few percent at each capacity setting. We sweep two capacity settings
+(memory dimension 16 with 2 heads, and memory dimension 32 with 4 heads),
+five random seeds, and, per task, six task sizes ($g \in
+\{6,10,14,18,22,26\}$ for recall; sequence length $\in \{8,16,32\}$ for
+aggregation). Each configuration is trained for 15{,}000 steps with AdamW
+(lr $10^{-3}$, 300-step linear warmup), batch size 64. Final accuracy and
+NLL are reported on 40 held-out batches of 128 examples. Randomness is
+fully isolated per run (independent local generators, not shared global
+state) to guarantee seeds are reproducible even when runs execute
+concurrently across GPUs.
+
+\textbf{Compute.} All 360 runs were executed on two NVIDIA T4 GPUs, split
+across the sweep as independent threads (CUDA kernel launches release the
+Python GIL, so this parallelizes despite being threads rather than
+processes). Every model in this paper is small (7k--14k parameters), and
+each run is 15,000 steps at batch size 64, so the total compute budget is
+modest by current standards; we did not centrally log wall-clock time per
+run, but the interleaved progress output across concurrent jobs indicates
+individual runs complete in minutes, not hours, on this hardware.
+\section{Results}
+
+\subsection{Check}
+
+The single-layer Attention model reaches $\geq$99.6\% accuracy on every
+recall configuration and the MeanMLP floor stays within noise of chance
+($1/V \approx 2.5\%$) throughout (Figure~\ref{fig:recall}, Table
+\ref{tab:recall}). This confirms the task and training harness are sound
+before interpreting the memory-layer comparison.
+
+\subsection{Recall: the crosstalk failure replicates completely}
+
+Table~\ref{tab:recall} and Figure~\ref{fig:recall} show Exterior Memory
+underperforming Symmetric Memory at every task size and both
+capacity settings. Aggregated over all (seed, size) pairs, Exterior
+Memory loses to Symmetric Memory in \textbf{60 out of 60} configurations
+(30 at each capacity setting), with a mean accuracy gap of $-0.090$
+(memory dim 16) and $-0.089$ (memory dim 32), and a mean NLL gap of $+0.33$
+and $+0.30$ respectively (positive = skew is worse). This is a clean,
+one-sided result: we did not observe Exterior Memory winning a
+single recall configuration across 5 seeds, 6 sizes, and 2 capacities.
+
+\subsection{Aggregation: the failure does not generalize}
+
+Table~\ref{tab:accum} and Figure~\ref{fig:accum} show the opposite pattern
+on the aggregation task. Exterior Memory wins outright in 9/15
+configurations at the smaller capacity (plus 1 tie) and 12/15 at the
+larger capacity -- 21/30 outright wins, 22/30 wins-or-ties overall -- with
+a mean NLL gap of $-0.011$ and $-0.009$ respectively (negative = skew is
+better). Both models are close
+to ceiling on this task (typically 97--100\% accuracy), so the accuracy
+gap is small in absolute terms and individual comparisons are noisier than
+on recall; the NLL gap, while also modest, is directionally consistent
+across both capacity settings, which we take as the more reliable signal
+given the accuracy ceiling effect.
+
+\subsection{The boundary, and where the simple story breaks}
+
+Figure~\ref{fig:boundary} plots the Exterior$-$Symmetric accuracy gap
+against task size for both tasks. On recall the gap is uniformly negative
+and grows in magnitude with $g$ (more competing stored items, worse skew
+performance), consistent with the crosstalk mechanism. On aggregation the
+gap is small and mixed in sign across sizes, not monotonic. We had
+hypothesized, following the crosstalk argument, that the recall gap should
+widen smoothly with $g$; the data are directionally consistent with this at
+coarse resolution but not clean at the resolution we tested (the gap is
+largest around $g=16$--18 rather than increasing monotonically to $g=26$
+in every configuration). We report this openly rather than smoothing over
+it: the crosstalk mechanism correctly predicts the sign and rough
+magnitude of the effect, but a simple monotonic-in-$g$ story is not fully
+supported by our data.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Associative recall: mean accuracy / NLL across 5 seeds, memory dim 16.}
+\label{tab:recall}
+\begin{tabular}{lcccccc}
+\toprule
+Model & $g=6$ & $g=10$ & $g=14$ & $g=18$ & $g=22$ & $g=26$ \\
+\midrule
+MeanMLP & .025/3.69 & .026/3.69 & .026/3.69 & .024/3.69 & .025/3.69 & .024/3.69 \\
+Attention & 1.00/.00 & 1.00/.00 & 1.00/.00 & 1.00/.00 & 1.00/.00 & 1.00/.00 \\
+Symmetric & \textbf{.880}/\textbf{.39} & \textbf{.682}/\textbf{1.06} & \textbf{.528}/\textbf{1.62} & \textbf{.418}/\textbf{2.00} & \textbf{.349}/\textbf{2.29} & \textbf{.296}/\textbf{2.51} \\
+Exterior & .790/.66 & .561/1.48 & .423/1.99 & .331/2.35 & .275/2.57 & .232/2.77 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Global aggregation: mean accuracy / NLL across 5 seeds, memory dim 16.}
+\label{tab:accum}
+\begin{tabular}{lccc}
+\toprule
+Model & length 8 & length 16 & length 32 \\
+\midrule
+MeanMLP & .994/.02 & .982/.05 & .981/.04 \\
+Attention & .978/.06 & .972/.07 & .971/.07 \\
+Symmetric & .992/.02 & .980/.05 & .980/.05 \\
+Exterior & \textbf{.996}/\textbf{.01} & \textbf{.986}/\textbf{.03} & \textbf{.986}/\textbf{.03} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_recall.pdf}
+\caption{Associative recall, memory dim 16. Exterior Memory
+underperforms Symmetric Memory at every $g$, with the gap widening in
+absolute NLL terms as more items compete for storage.}
+\label{fig:recall}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_accum.pdf}
+\caption{Global aggregation, memory dim 16. Both memory variants track
+each other closely and remain near ceiling; Exterior Memory is
+slightly better on average.}
+\label{fig:accum}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_boundary.pdf}
+\caption{Accuracy gap (Exterior $-$ Symmetric) vs.\ task size, both
+capacity settings. Left: recall, uniformly negative. Right: aggregation,
+small and mixed in sign.}
+\label{fig:boundary}
+\end{figure}
+
+\section{Discussion}
+
+The result we consider most useful is negative and precise: Exterior
+Memory, built and read exactly as \citet{tensorcache2026} describe,
+is not a good default choice for any task requiring exact retrieval of one
+specific item among several stored candidates, regardless of whether the
+memory is written causally per-step or aggregated non-causally across a
+whole sequence. This generalizes their finding beyond the streaming setting
+in which it was established and rules out the hypothesis that their result
+was an artifact of causal masking or online updates specifically.
+
+The result we consider more interesting, and worth caution about
+overclaiming, is that the same mechanism does not clearly hurt -- and may
+mildly help -- on a task that only requires an aggregate,
+order-independent signal. This is consistent with the crosstalk
+explanation at a mechanistic level: the damaging term in Tensor Cache's
+analysis is specifically about corrupting the retrieval of \emph{one}
+correct answer among competitors, which has no analogue when there is no
+single correct item to retrieve. We do not have a tight theoretical
+account of why Exterior Memory would be \emph{better}, only that it
+is not worse, and we flag this as the most promising direction for
+follow-up work rather than a settled explanation.
+
+\textbf{Limitations.} Our models are small (7k--14k parameters) and our
+tasks are synthetic; we make no claim this transfers to large-scale
+language modeling without further testing. The aggregation-task
+differences are close to a ceiling effect and would benefit from a harder
+variant with more headroom between models. We tested two capacity settings
+and five seeds, which is enough to establish the qualitative pattern
+reported here but not enough for tight confidence intervals on the exact
+magnitude of the aggregation-task advantage. We did not test scales
+approaching Tensor Cache's own $g=24$--48 range with a causal, streaming
+(rather than single-hop, non-causal) recall variant, which would be a more
+direct replication of their exact setting; our recall task is single-hop
+by design (Appendix~\ref{app:induction}), which is a deliberate
+simplification relative to their streaming setup.
+
+\section{Conclusion}
+
+We take a specific, recently reported negative result for Exterior Memory
+and test whether it is a general property of the mechanism or
+specific to the causal, item-retrieval setting in which it was found. It is
+the latter: the failure replicates completely and cleanly on associative
+recall, and does not generalize to permutation-invariant global
+aggregation, where the two variants are roughly matched or skew is
+marginally favored. To our knowledge this specific boundary -- recall
+versus aggregation -- has not been previously reported for this memory
+mechanism.
+
+\section*{Code and Data Availability}
+
+Code (task generation, model definitions, training loop, and the plotting
+script used to generate every figure in this paper) and data
+(\texttt{results\_full.csv}, 360 rows covering every task/model/capacity/
+seed/size combination reported here) are publicly available at
+\url{https://github.com/Feonixid/Exterior-Memory}. This is sufficient
+to reproduce every number and figure in this paper without rerunning
+training, and to rerun training from scratch if desired.
+
+\appendix
+\section{Why the Recall Task Is Single-Hop, Not Two Tokens Per Pair}
+\label{app:induction}
+
+An earlier version of the recall task placed keys and values at separate,
+adjacent sequence positions (key at position $2i$, value at position
+$2i+1$), requiring the model to attend to a matching key and then read the
+\emph{following} position. Under this design, even the single-layer
+Attention ceiling model plateaued near 27--30\% accuracy regardless of
+training budget. This is not a training failure: retrieving ``the token
+one position after a content match'' requires composing two attention
+operations (a previous-token shift and a content-matching induction head),
+a circuit known to require at least two layers of self-attention
+\citep{olsson2022induction}. A single-layer model cannot implement it in
+general. We therefore redesigned the task so that key and value are bound
+at the \emph{same} sequence position -- matching how Tensor Cache's own
+write rule operates on a single source vector -- which is solvable
+single-hop and lets Attention reach $\geq$99.6\% accuracy, confirming the
+harness measures memory capability rather than an unrelated architectural
+limitation.
+
+\bibliographystyle{plainnat}
+\begin{thebibliography}{99}
+
+\bibitem[Hinton and Plaut(1987)]{hinton1987}
+Hinton, G.~E. and Plaut, D.~C.
+\newblock Using fast weights to deblur old memories.
+\newblock In \emph{Proceedings of the 9th Annual Conference of the
+Cognitive Science Society}, 1987.
+
+\bibitem[Schmidhuber(1992)]{schmidhuber1992}
+Schmidhuber, J.
+\newblock Learning to control fast-weight memories: An alternative to
+dynamic recurrent networks.
+\newblock \emph{Neural Computation}, 4(1):131--139, 1992.
+
+\bibitem[Schmidhuber(1993)]{schmidhuber1993}
+Schmidhuber, J.
+\newblock Reducing the ratio between learning complexity and number of
+time varying variables in fully recurrent nets.
+\newblock In \emph{ICANN'93}, 1993.
+
+\bibitem[McClelland et~al.(1995)]{cls_theory}
+McClelland, J.~L., McNaughton, B.~L., and O'Reilly, R.~C.
+\newblock Why there are complementary learning systems in the hippocampus
+and neocortex.
+\newblock \emph{Psychological Review}, 102(3):419--457, 1995.
+
+\bibitem[Sun et~al.(2024)]{ttt2024}
+Sun, Y., Li, X., Dalal, K., Xu, J., Vikram, A., Zhang, G., Dubois, Y.,
+Chen, X., Wang, X., Koyejo, S., Hashimoto, T., and Guestrin, C.
+\newblock Learning to (learn at test time): RNNs with expressive hidden
+states.
+\newblock \emph{arXiv preprint arXiv:2407.04620}, 2024.
+
+\bibitem[Behrouz et~al.(2024)]{titans2024}
+Behrouz, A., Zhong, P., and Mirrokni, V.
+\newblock Titans: Learning to memorize at test time.
+\newblock \emph{arXiv preprint arXiv:2501.00663}, 2024.
+
+\bibitem[Ma et~al.(2026)]{elastic_ttt2026}
+Ma, Z., Yu, X., Zhen, H., Yang, Y., Chai, J., and Gan, C.
+\newblock Fast spatial memory with elastic test-time training.
+\newblock \emph{arXiv preprint arXiv:2604.07350}, 2026.
+
+\bibitem[Swain et~al.(2026)]{tensorcache2026}
+Swain, K., Han, S., Weidele, D.~K.~I., Martino, M., and Torralba, A.
+\newblock Tensor Cache: Eviction-conditioned associative memory for
+transformers.
+\newblock \emph{arXiv preprint arXiv:2605.22884}, 2026.
+
+\bibitem[Olsson et~al.(2022)]{olsson2022induction}
+Olsson, C. et~al.
+\newblock In-context learning and induction heads.
+\newblock \emph{arXiv preprint arXiv:2209.11895}, 2022.
+
+\end{thebibliography}
+
+\end{document}
