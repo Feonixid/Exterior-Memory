@@ -1,4 +1,4 @@
-# exterior-memory
+# Exterior-Memory
 
 Code and data for "When Does Skew-Symmetric Wedge Memory Help? Mapping the
 Boundary Between Global Aggregation and Associative Recall."
@@ -59,6 +59,9 @@ running the sweep again.
   year={2026}
 }
 ```
+## Zenodo
+
+[![DOI](https://zenodo.org/badge/1342137922.svg)](https://doi.org/10.5281/zenodo.22546354)
 
 ## License
 
