@@ -61,7 +61,7 @@ running the sweep again.
 ```
 ## Zenodo
 
-[![DOI](https://zenodo.org/badge/1342137922.svg)](https://doi.org/10.5281/zenodo.22546354)
+[![DOI](https://zenodo.org/badge/22546354.svg)](https://doi.org/10.5281/zenodo.22546354)
 
 ## License
 
