@@ -65,6 +65,6 @@ Paper-DOI → [![DOI](https://zenodo.org/badge/25754941.svg)](https://doi.org/10
 
 Software-DOI → [![DOI](https://zenodo.org/badge/22546355.svg)](https://doi.org/10.5281/zenodo.22546355)
 
-##License
+## License
 
 MIT, see LICENSE.
