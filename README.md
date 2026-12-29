@@ -61,8 +61,10 @@ running the sweep again.
 ```
 ## Zenodo
 
-Paper-DOI → [![DOI](https://zenodo.org)](https://doi.org/10.5281/zenodo.25754941)
+Paper-DOI → [![DOI](https://zenodo.org/badge/25754941.svg)](https://doi.org/10.5281/zenodo.25754941)
 
-Software-DOI → [![DOI](https://zenodo.org)](https://doi.org/10.5281/zenodo.22546355)
+Software-DOI → [![DOI](https://zenodo.org/badge/22546355.svg)](https://doi.org/10.5281/zenodo.22546355)
+
+##License
 
 MIT, see LICENSE.
